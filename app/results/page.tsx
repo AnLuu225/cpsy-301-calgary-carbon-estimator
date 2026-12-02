@@ -1,288 +1,610 @@
+
 "use client";
 
-import Link from "next/link";
 import { Suspense, useMemo } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import {
-  materials,
-  calculateCarbon,
-  buildingTypes,
-  countries,
-} from "../../lib/carbon";
 
-const colors: Record<string, string> = {
-  concrete: "bg-emerald-700",
-  steel: "bg-teal-500",
-  timber: "bg-lime-500",
-  glass: "bg-sky-500",
-  brick: "bg-amber-500",
-};
+import {
+  HOUSE,
+  calculateCarbon,
+  decodeQuantities,
+  encodeQuantities,
+  formatNumber,
+  databaseInfo,
+} from "../../lib/carbon";
 
 function ResultsContent() {
   const searchParams = useSearchParams();
+
   const query = searchParams.toString();
 
-  const { building, country, results, total } = useMemo(() => {
-    const params = new URLSearchParams(query);
-    const selectedBuilding = params.get("building") ?? "";
-    const selectedCountry = params.get("country") ?? "";
-
-    const quantities: Record<string, number> = {};
-
-    materials.forEach((material) => {
-      const rawValue = params.get(material.id);
-      const value = rawValue === null ? 0 : Number(rawValue);
-
-      quantities[material.id] =
-        Number.isFinite(value) && value >= 0 ? value : 0;
-    });
-
-    return {
-      building: buildingTypes.includes(selectedBuilding)
-        ? selectedBuilding
-        : "Not specified",
-      country: countries.includes(selectedCountry)
-        ? selectedCountry
-        : "Not specified",
-      ...calculateCarbon(quantities),
-    };
-  }, [query]);
-
-  const biggestContributor = results.reduce(
-    (biggest, current) =>
-      current.emissions > biggest.emissions ? current : biggest,
-    results[0]
+  // Read the quantities passed from the calculator
+  const quantities = useMemo(
+    () => decodeQuantities(query),
+    [query]
   );
 
-  const formatNumber = (value: number) =>
-    value.toLocaleString(undefined, {
-      maximumFractionDigits: 2,
-    });
+  // Calculate emissions using ICE database factors
+  const { results, total, intensity } = useMemo(
+    () => calculateCarbon(quantities),
+    [quantities]
+  );
 
-  const drivingDistance = total / 0.2;
+  // Identify the material producing the most emissions
+  const largestContributor = useMemo(() => {
+    if (total <= 0 || results.length === 0) {
+      return null;
+    }
+
+    return results.reduce((largest, current) =>
+      current.emissions > largest.emissions
+        ? current
+        : largest
+    );
+  }, [results, total]);
+
+  // Calculate each material's percentage contribution
+  const materialBreakdown = useMemo(() => {
+    return results.map((material) => ({
+      ...material,
+      percentage:
+        total > 0
+          ? (material.emissions / total) * 100
+          : 0,
+    }));
+  }, [results, total]);
+
+  const comparisonUrl =
+    `/compare?${encodeQuantities(quantities)}`;
+
+  const calculatorUrl = "/calculator";
 
   return (
     <div className="min-h-screen bg-[#f5f7f4] text-slate-900">
+      {/* HEADER */}
       <header className="border-b border-slate-200 bg-white shadow-sm">
-        <nav className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
+        <nav className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-5">
           <Link href="/" className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-700 via-emerald-600 to-teal-500 shadow-md">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/30 bg-white/20 text-lg font-bold text-white">
-                C
-              </div>
-            </div>
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-700 to-teal-500 text-xl font-bold text-white shadow-md">
+              C
+            </span>
 
-            <div>
-              <p className="text-xl font-extrabold tracking-tight text-slate-900">
-                <span className="text-emerald-700">Carbon</span>Estimator
-              </p>
-              <p className="text-xs font-medium uppercase tracking-[0.2em] text-slate-500">
+            <span>
+              <span className="block text-xl font-extrabold tracking-tight">
+                <span className="text-emerald-700">
+                  Carbon
+                </span>
+                Estimator
+              </span>
+
+              <span className="block text-xs font-medium uppercase tracking-[0.2em] text-slate-500">
                 Embodied Carbon Tool
-              </p>
-            </div>
+              </span>
+            </span>
           </Link>
 
           <Link
-            href="/calculator"
-            className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-900 shadow-sm transition hover:bg-emerald-100"
+            href={calculatorUrl}
+            className="rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-3 text-sm font-semibold text-emerald-900 transition hover:bg-emerald-100"
           >
-            <span>Back to Calculator</span>
+            ← Back to Calculator
           </Link>
         </nav>
       </header>
 
+      {/* MAIN CONTENT */}
       <main className="mx-auto max-w-7xl px-6 py-12">
-        <div className="mb-10">
+        {/* PAGE TITLE */}
+        <section>
           <p className="font-semibold text-emerald-700">
             Embodied Carbon Analysis
           </p>
 
-          <h1 className="mt-3 text-4xl font-bold">Your Carbon Results</h1>
+          <h1 className="mt-3 text-4xl font-bold tracking-tight">
+            Your Carbon Results
+          </h1>
 
-          <p className="mt-4 text-slate-600">
-            Explore the estimated embodied carbon emissions associated with your
-            selected building materials.
+          <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600">
+            Explore the estimated embodied carbon emissions
+            associated with the materials used in our hypothetical
+            small residential house in downtown Calgary.
           </p>
-        </div>
+        </section>
 
-        <div className="grid gap-6 md:grid-cols-3">
-          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-            <p className="text-sm text-slate-500">
-              Total Estimated Embodied Carbon
-            </p>
+        {/* HOUSE INFORMATION */}
+        <section className="mt-9 rounded-2xl border border-emerald-200 bg-emerald-50 p-7">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold uppercase tracking-wide text-white">
+              Calgary House Project
+            </span>
 
-            <p className="mt-4 break-words text-3xl font-bold text-emerald-800">
-              {formatNumber(total)}
-            </p>
-
-            <p className="mt-2 text-slate-600">kg CO₂e</p>
+            <span className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-emerald-800">
+              Educational Prototype
+            </span>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-            <p className="text-sm text-slate-500">Largest Contributor</p>
+          <h2 className="mt-5 text-2xl font-bold text-emerald-950">
+            {HOUSE.name}
+          </h2>
 
-            <p className="mt-4 text-2xl font-bold">
-              {total > 0 ? biggestContributor.name : "None"}
-            </p>
-
-            <p className="mt-2 text-slate-600">
-              {total > 0
-                ? `${formatNumber(
-                    (biggestContributor.emissions / total) * 100
-                  )}% of total emissions`
-                : "No emissions entered"}
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-            <p className="text-sm text-slate-500">Selected Building</p>
-
-            <p className="mt-4 text-xl font-bold">{building}</p>
-
-            <p className="mt-2 text-slate-600">{country}</p>
-          </div>
-        </div>
-
-        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-          <h2 className="text-2xl font-bold">Emissions by Material</h2>
-
-          <p className="mt-2 text-slate-600">
-            A breakdown of each building material&apos;s estimated
-            contribution to the total emissions.
+          <p className="mt-2 text-emerald-900">
+            {HOUSE.location}
           </p>
 
-          <div className="mt-8 space-y-6">
-            {results.map((material) => {
-              const percentage =
-                total > 0 ? (material.emissions / total) * 100 : 0;
+          <div className="mt-6 grid gap-4 sm:grid-cols-3">
+            <div className="rounded-xl bg-white p-5">
+              <p className="text-sm text-slate-500">
+                Floor Area
+              </p>
 
-              return (
-                <div key={material.id}>
-                  <div className="mb-3 flex items-center justify-between gap-4">
-                    <span className="font-semibold">{material.name}</span>
+              <p className="mt-2 text-xl font-bold text-emerald-800">
+                {HOUSE.floorArea} m²
+              </p>
+            </div>
 
-                    <span className="text-sm text-slate-600">
-                      {formatNumber(material.emissions)} kg CO₂e
-                    </span>
-                  </div>
+            <div className="rounded-xl bg-white p-5">
+              <p className="text-sm text-slate-500">
+                Assessment Boundary
+              </p>
 
-                  <div className="h-5 overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className={`h-full rounded-full ${colors[material.id]}`}
-                      style={{
-                        width: `${percentage}%`,
-                      }}
-                    />
-                  </div>
+              <p className="mt-2 text-xl font-bold text-emerald-800">
+                A1–A3
+              </p>
+            </div>
 
-                  <p className="mt-2 text-right text-sm text-slate-500">
-                    {formatNumber(percentage)}%
-                  </p>
-                </div>
-              );
-            })}
+            <div className="rounded-xl bg-white p-5">
+              <p className="text-sm text-slate-500">
+                Database
+              </p>
+
+              <p className="mt-2 text-lg font-bold text-emerald-800">
+                ICE Educational V5.0
+              </p>
+            </div>
           </div>
         </section>
 
+        {/* SUMMARY CARDS */}
+        <section className="mt-8 grid gap-6 md:grid-cols-3">
+          {/* TOTAL EMISSIONS */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+            <p className="text-sm font-semibold text-slate-500">
+              Total Estimated Embodied Carbon
+            </p>
+
+            <p className="mt-5 break-words text-4xl font-extrabold text-emerald-800">
+              {formatNumber(total)}
+            </p>
+
+            <p className="mt-2 font-semibold text-slate-600">
+              kg CO₂e
+            </p>
+
+            <p className="mt-5 text-sm leading-6 text-slate-500">
+              Estimated material-production emissions for the
+              selected construction materials.
+            </p>
+          </div>
+
+          {/* LARGEST CONTRIBUTOR */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+            <p className="text-sm font-semibold text-slate-500">
+              Largest Material Contributor
+            </p>
+
+            {largestContributor ? (
+              <>
+                <p className="mt-5 text-2xl font-extrabold text-emerald-800">
+                  {largestContributor.name}
+                </p>
+
+                <p className="mt-3 font-semibold text-slate-700">
+                  {formatNumber(largestContributor.emissions)}
+                  {" "}kg CO₂e
+                </p>
+
+                <p className="mt-4 text-sm text-slate-500">
+                  {formatNumber(
+                    (largestContributor.emissions / total) * 100
+                  )}
+                  % of total estimated emissions
+                </p>
+              </>
+            ) : (
+              <p className="mt-5 text-lg font-semibold text-slate-500">
+                No emissions calculated
+              </p>
+            )}
+          </div>
+
+          {/* CARBON INTENSITY */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+            <p className="text-sm font-semibold text-slate-500">
+              Carbon Intensity
+            </p>
+
+            <p className="mt-5 break-words text-4xl font-extrabold text-emerald-800">
+              {formatNumber(intensity)}
+            </p>
+
+            <p className="mt-2 font-semibold text-slate-600">
+              kg CO₂e/m²
+            </p>
+
+            <p className="mt-5 text-sm leading-6 text-slate-500">
+              Total selected-material emissions divided by the
+              house&apos;s {HOUSE.floorArea} m² floor area.
+            </p>
+          </div>
+        </section>
+
+        {/* EMISSIONS BREAKDOWN */}
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+          <div>
+            <h2 className="text-2xl font-bold">
+              Emissions by Material
+            </h2>
+
+            <p className="mt-3 text-slate-600">
+              This chart shows how much each building material
+              contributes to the total estimated embodied
+              carbon emissions.
+            </p>
+          </div>
+
+          <div className="mt-9 space-y-7">
+            {materialBreakdown.map((material) => (
+              <div key={material.id}>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-slate-800">
+                      {material.name}
+                    </p>
+
+                    <p className="mt-1 text-xs text-slate-500">
+                      {formatNumber(material.quantity)} kg of material
+                    </p>
+                  </div>
+
+                  <div className="text-right">
+                    <p className="font-semibold text-slate-900">
+                      {formatNumber(material.emissions)} kg CO₂e
+                    </p>
+
+                    <p className="mt-1 text-sm text-slate-500">
+                      {formatNumber(material.percentage)}%
+                    </p>
+                  </div>
+                </div>
+
+                <div className="h-5 overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-700 to-teal-500 transition-all"
+                    style={{
+                      width: `${material.percentage}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-9 rounded-xl bg-emerald-50 p-5">
+            <p className="text-sm leading-7 text-emerald-900">
+              <strong>Understanding this chart:</strong> Materials
+              with longer bars have a greater contribution to
+              the calculated emissions. The results depend on
+              both the quantity entered and the emission factor
+              associated with each material.
+            </p>
+          </div>
+        </section>
+
+        {/* DETAILED MATERIAL REPORT */}
         <section className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="p-7">
-            <h2 className="text-2xl font-bold">Detailed Material Report</h2>
+            <h2 className="text-2xl font-bold">
+              Detailed Material Report
+            </h2>
+
+            <p className="mt-3 text-slate-600">
+              Review the material masses, ICE emission factors,
+              and calculated carbon emissions used in this estimate.
+            </p>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[650px] text-left">
+            <table className="w-full min-w-[750px] text-left">
               <thead className="bg-slate-100 text-sm text-slate-600">
                 <tr>
-                  <th className="px-6 py-4">Material</th>
-                  <th className="px-6 py-4">Quantity</th>
-                  <th className="px-6 py-4">Emission Factor</th>
-                  <th className="px-6 py-4">Emissions</th>
+                  <th className="px-6 py-4">
+                    Material
+                  </th>
+
+                  <th className="px-6 py-4">
+                    Mass
+                  </th>
+
+                  <th className="px-6 py-4">
+                    ICE Factor
+                  </th>
+
+                  <th className="px-6 py-4">
+                    Emissions
+                  </th>
+
+                  <th className="px-6 py-4">
+                    Contribution
+                  </th>
                 </tr>
               </thead>
 
               <tbody>
-                {results.map((material) => (
+                {materialBreakdown.map((material) => (
                   <tr
                     key={material.id}
                     className="border-t border-slate-100"
                   >
-                    <td className="px-6 py-4 font-medium">{material.name}</td>
-
-                    <td className="px-6 py-4">
-                      {formatNumber(material.quantity)} {material.unit}
+                    <td className="px-6 py-5 font-semibold text-slate-800">
+                      {material.name}
                     </td>
 
-                    <td className="px-6 py-4">
-                      {material.factor} kg CO₂e/{material.unit}
+                    <td className="px-6 py-5 text-slate-700">
+                      {formatNumber(material.quantity)} kg
                     </td>
 
-                    <td className="px-6 py-4 font-semibold">
-                      {formatNumber(material.emissions)} kg CO₂e
+                    <td className="px-6 py-5 text-slate-700">
+                      {material.factor.toFixed(5)}
+                      <span className="block text-xs text-slate-500">
+                        kg CO₂e/kg
+                      </span>
+                    </td>
+
+                    <td className="px-6 py-5 font-semibold text-emerald-800">
+                      {formatNumber(material.emissions)}
+                      <span className="block text-xs text-slate-500">
+                        kg CO₂e
+                      </span>
+                    </td>
+
+                    <td className="px-6 py-5 text-slate-700">
+                      {formatNumber(material.percentage)}%
                     </td>
                   </tr>
                 ))}
               </tbody>
+
+              <tfoot className="border-t-2 border-slate-200 bg-emerald-50">
+                <tr>
+                  <td
+                    colSpan={3}
+                    className="px-6 py-5 font-bold text-emerald-950"
+                  >
+                    Total Estimated Embodied Carbon
+                  </td>
+
+                  <td className="px-6 py-5 font-extrabold text-emerald-900">
+                    {formatNumber(total)} kg CO₂e
+                  </td>
+
+                  <td className="px-6 py-5 font-semibold text-emerald-900">
+                    {total > 0 ? "100%" : "0%"}
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         </section>
 
-        <section className="mt-8 rounded-2xl bg-emerald-900 p-8 text-white">
+        {/* HOW THE CALCULATION WORKS */}
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
           <h2 className="text-2xl font-bold">
-            Putting Carbon Into Perspective
+            How We Calculate Embodied Carbon
           </h2>
 
-          <p className="mt-4 text-emerald-100">
-            Your estimated emissions are equivalent to approximately:
+          <p className="mt-4 leading-7 text-slate-600">
+            For each selected material, the application multiplies
+            its mass in kilograms by the corresponding ICE emission
+            factor, expressed in kg CO₂e per kilogram of material.
           </p>
 
-          <p className="mt-7 break-words text-4xl font-bold">
-            {formatNumber(drivingDistance)}
+          <div className="mt-6 rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-center">
+            <p className="text-sm font-semibold text-emerald-800">
+              Calculation Formula
+            </p>
+
+            <p className="mt-4 text-lg font-bold text-emerald-950">
+              Material Mass × ICE Emission Factor = Material Emissions
+            </p>
+
+            <p className="mt-3 text-sm text-emerald-800">
+              kg × (kg CO₂e/kg) = kg CO₂e
+            </p>
+          </div>
+
+          <p className="mt-6 leading-7 text-slate-600">
+            Individual material emissions are added together to
+            determine the total. Carbon intensity is then calculated
+            by dividing the total by the house&apos;s floor area.
           </p>
 
-          <p className="mt-2 text-lg">
-            Kilometres driven by an example passenger car
-          </p>
-
-          <p className="mt-6 text-sm leading-6 text-emerald-100">
-            This example assumes 0.2 kg CO₂e per kilometre.
-            The comparison is illustrative and should not be
-            interpreted as a verified vehicle-specific estimate.
-          </p>
+          <div className="mt-5 rounded-xl bg-slate-50 p-5 text-sm text-slate-700">
+            <strong>Carbon Intensity:</strong>{" "}
+            {formatNumber(total)} kg CO₂e ÷ {HOUSE.floorArea} m²
+            = {formatNumber(intensity)} kg CO₂e/m²
+          </div>
         </section>
 
-        <section className="mt-8 rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-900">
-          <strong>Educational Demonstration:</strong> This dashboard
-          uses illustrative emission factors and simplified calculations.
-          The results do not represent a complete building lifecycle
-          assessment and should not be used for professional decisions.
+        {/* DATABASE INFORMATION */}
+        <section className="mt-8 rounded-2xl border border-emerald-200 bg-emerald-50 p-7">
+          <h2 className="text-2xl font-bold text-emerald-950">
+            Carbon Data Source
+          </h2>
+
+          <p className="mt-4 text-emerald-900">
+            The emission factors used in this calculation come
+            from the following educational database:
+          </p>
+
+          <div className="mt-6 grid gap-4 md:grid-cols-2">
+            <div className="rounded-xl bg-white p-5">
+              <p className="text-sm text-slate-500">
+                Database
+              </p>
+
+              <p className="mt-2 font-bold text-slate-900">
+                {databaseInfo.name}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-white p-5">
+              <p className="text-sm text-slate-500">
+                Publisher
+              </p>
+
+              <p className="mt-2 font-bold text-slate-900">
+                {databaseInfo.publisher}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-white p-5">
+              <p className="text-sm text-slate-500">
+                Assessment Boundary
+              </p>
+
+              <p className="mt-2 font-bold text-slate-900">
+                {databaseInfo.scope}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-white p-5">
+              <p className="text-sm text-slate-500">
+                Usage License
+              </p>
+
+              <p className="mt-2 font-bold text-emerald-800">
+                {databaseInfo.license}
+              </p>
+            </div>
+          </div>
+
+          <p className="mt-6 text-sm leading-7 text-emerald-900">
+            Material quantities are hypothetical. The ICE factors
+            represent reference data and have not been verified
+            for individual manufacturers, suppliers, or construction
+            practices in Calgary.
+          </p>
+
+          <a
+            href="https://circularecology.com/terms-of-use.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-4 inline-block text-sm font-semibold text-emerald-800 underline hover:text-emerald-950"
+          >
+            View Circular Ecology Terms of Use
+          </a>
         </section>
 
-        <div className="mt-8 flex flex-wrap gap-4">
-          <Link
-            href="/calculator"
-            className="rounded-xl bg-emerald-700 px-7 py-4 font-semibold text-white transition hover:bg-emerald-800"
-          >
-            New Calculation
-          </Link>
+        {/* LIMITATIONS */}
+        <section className="mt-8 rounded-2xl border border-amber-200 bg-amber-50 p-7">
+          <h2 className="text-xl font-bold text-amber-950">
+            Important Limitations
+          </h2>
 
-          <Link
-            href="/"
-            className="rounded-xl border border-slate-300 bg-white px-7 py-4 font-semibold transition hover:bg-slate-100"
-          >
-            Return Home
-          </Link>
-        </div>
+          <p className="mt-4 leading-7 text-amber-900">
+            This calculation is intended for educational purposes
+            only. It estimates A1–A3 material-production emissions
+            for five selected material categories and does not
+            represent a complete building lifecycle assessment.
+          </p>
+
+          <ul className="mt-4 list-disc space-y-2 pl-6 text-sm leading-7 text-amber-900">
+            <li>
+              Example material quantities are not based on a
+              verified architectural or structural design.
+            </li>
+
+            <li>
+              The ICE database factors are not specific to
+              Calgary-based manufacturers or suppliers.
+            </li>
+
+            <li>
+              Transport to the construction site, construction
+              activities, operation, and end-of-life impacts
+              are not included.
+            </li>
+
+            <li>
+              Results should not be used for professional
+              engineering, procurement, or commercial carbon
+              assessments.
+            </li>
+          </ul>
+        </section>
+
+        {/* NEXT ACTIONS */}
+        <section className="mt-10 rounded-2xl bg-emerald-900 p-8 text-white sm:p-10">
+          <h2 className="text-2xl font-bold">
+            Explore Your Building&apos;s Carbon Impact
+          </h2>
+
+          <p className="mt-4 max-w-3xl leading-7 text-emerald-100">
+            Modify your material quantities or compare two scenarios
+            to explore how different material choices affect
+            the estimated carbon emissions of the same small
+            residential house.
+          </p>
+
+          <div className="mt-7 flex flex-wrap gap-4">
+            <Link
+              href={calculatorUrl}
+              className="rounded-xl bg-white px-7 py-4 font-semibold text-emerald-900 transition hover:bg-emerald-100"
+            >
+              New Calculation
+            </Link>
+
+            <Link
+              href={comparisonUrl}
+              className="rounded-xl border border-emerald-300 px-7 py-4 font-semibold text-white transition hover:bg-emerald-800"
+            >
+              Compare Material Scenarios →
+            </Link>
+
+            <Link
+              href="/"
+              className="rounded-xl border border-emerald-300 px-7 py-4 font-semibold text-white transition hover:bg-emerald-800"
+            >
+              Return Home
+            </Link>
+          </div>
+        </section>
+
+        {/* FOOTER */}
+        <footer className="mt-14 border-t border-slate-200 pt-7 text-center text-sm text-slate-500">
+          <p>
+            Embodied Carbon Estimator — Calgary Residential House Project
+          </p>
+
+          <p className="mt-2">
+            ICE Database Educational V5.0 | Educational Prototype
+          </p>
+        </footer>
       </main>
     </div>
   );
 }
 
+// Suspense is required when useSearchParams is used in this route.
 export default function ResultsPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#f5f7f4] p-12">
-          Loading carbon results...
+        <div className="flex min-h-screen items-center justify-center bg-[#f5f7f4]">
+          <p className="text-lg font-semibold text-emerald-800">
+            Loading carbon results...
+          </p>
         </div>
       }
     >

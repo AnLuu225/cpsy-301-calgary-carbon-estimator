@@ -1,0 +1,39 @@
+
+{
+  "database": "ICE Database Educational V5.0 (June 2026)",
+  "publisher": "Circular Ecology",
+  "scope": "A1-A3 material production",
+  "license": "Educational use only",
+  "factors": {
+    "concrete": {
+      "name": "Concrete 25/30 MPa",
+      "factor": 0.11548023907564679,
+      "unit": "kg",
+      "source": "ICE Summary!G285"
+    },
+    "steel": {
+      "name": "Reinforcing Steel",
+      "factor": 1.72,
+      "unit": "kg",
+      "source": "ICE Summary!G894"
+    },
+    "timber": {
+      "name": "Softwood (No Carbon Storage)",
+      "factor": 0.26259445783377083,
+      "unit": "kg",
+      "source": "ICE Summary!G945"
+    },
+    "glass": {
+      "name": "General Glass",
+      "factor": 1.4369670638496768,
+      "unit": "kg",
+      "source": "ICE Summary!G620"
+    },
+    "brick": {
+      "name": "Clay Bricks",
+      "factor": 0.213,
+      "unit": "kg",
+      "source": "ICE Summary!G123"
+    }
+  }
+}
