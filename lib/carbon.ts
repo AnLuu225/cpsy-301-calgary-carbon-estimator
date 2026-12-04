@@ -7,59 +7,40 @@ export type Material = {
   unit: string;
   factor: number;
   source: string;
+  custom?: boolean;
 };
 
 export type Quantities = Record<string, number>;
+
+export type Scenario = {
+  quantities: Quantities;
+  customMaterials: Material[];
+};
 
 export const HOUSE = {
   name: "Small Residential House",
   location: "Downtown Calgary, Alberta, Canada",
   floorArea: 120,
-  description:
-    "A hypothetical 120 m² house used for educational embodied carbon calculations.",
 } as const;
 
-// The material factors are sourced from ICE Educational V5.0.
-export const materials: Material[] = [
-  {
-    id: "concrete",
-    name: iceData.factors.concrete.name,
-    unit: "kg",
-    factor: iceData.factors.concrete.factor,
-    source: iceData.factors.concrete.source,
-  },
-  {
-    id: "steel",
-    name: iceData.factors.steel.name,
-    unit: "kg",
-    factor: iceData.factors.steel.factor,
-    source: iceData.factors.steel.source,
-  },
-  {
-    id: "timber",
-    name: iceData.factors.timber.name,
-    unit: "kg",
-    factor: iceData.factors.timber.factor,
-    source: iceData.factors.timber.source,
-  },
-  {
-    id: "glass",
-    name: iceData.factors.glass.name,
-    unit: "kg",
-    factor: iceData.factors.glass.factor,
-    source: iceData.factors.glass.source,
-  },
-  {
-    id: "brick",
-    name: iceData.factors.brick.name,
-    unit: "kg",
-    factor: iceData.factors.brick.factor,
-    source: iceData.factors.brick.source,
-  },
-];
+export const databaseInfo = {
+  name: iceData.database,
+  publisher: iceData.publisher,
+  scope: iceData.scope,
+  license: iceData.license,
+};
 
-// Example quantities expressed as MASS in kilograms.
-// These are hypothetical values, not verified house measurements.
+export const materials: Material[] = Object.entries(
+  iceData.factors
+).map(([id, material]) => ({
+  id,
+  name: material.name,
+  unit: "kg",
+  factor: material.factor,
+  source: material.source,
+  custom: false,
+}));
+
 export const housePreset: Quantities = {
   concrete: 40000,
   steel: 750,
@@ -70,22 +51,70 @@ export const housePreset: Quantities = {
 
 export function cleanQuantity(value: number): number {
   if (!Number.isFinite(value)) return 0;
-  return Math.min(100000000, Math.max(0, value));
+  return Math.max(0, Math.min(value, 100000000));
 }
 
-// Emissions = material mass × emission factor
-export function calculateCarbon(quantities: Quantities) {
-  const results = materials.map((material) => {
+export function cleanFactor(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(value, 1000000));
+}
+
+export function createCustomMaterial(
+  name: string,
+  factor: number
+): Material {
+  return {
+    id: `custom-${crypto.randomUUID()}`,
+    name: name.trim().slice(0, 80),
+    unit: "kg",
+    factor: cleanFactor(factor),
+    source: "User-provided emission factor (unverified)",
+    custom: true,
+  };
+}
+
+export function getAllMaterials(
+  customMaterials: Material[] = []
+): Material[] {
+  const existingIds = new Set(materials.map((m) => m.id));
+
+  return [
+    ...materials,
+    ...customMaterials.filter(
+      (m) => !existingIds.has(m.id)
+    ),
+  ];
+}
+
+export function getSelectedMaterials(
+  quantities: Quantities,
+  customMaterials: Material[] = []
+): Material[] {
+  return getAllMaterials(customMaterials).filter(
+    (material) =>
+      Object.prototype.hasOwnProperty.call(
+        quantities,
+        material.id
+      )
+  );
+}
+
+export function calculateCarbon(
+  quantities: Quantities,
+  customMaterials: Material[] = []
+) {
+  const results = getSelectedMaterials(
+    quantities,
+    customMaterials
+  ).map((material) => {
     const quantity = cleanQuantity(
       quantities[material.id] ?? 0
     );
 
-    const emissions = quantity * material.factor;
-
     return {
       ...material,
       quantity,
-      emissions,
+      emissions: quantity * material.factor,
     };
   });
 
@@ -94,12 +123,10 @@ export function calculateCarbon(quantities: Quantities) {
     0
   );
 
-  const intensity = total / HOUSE.floorArea;
-
   return {
     results,
     total,
-    intensity,
+    intensity: total / HOUSE.floorArea,
   };
 }
 
@@ -109,53 +136,123 @@ export function formatNumber(value: number): string {
   });
 }
 
-export function encodeQuantities(
-  quantities: Quantities
+// Preserve the full scenario, including custom materials,
+// when navigating between pages.
+export function encodeScenario(
+  quantities: Quantities,
+  customMaterials: Material[] = []
 ): string {
   const params = new URLSearchParams();
 
-  materials.forEach((material) => {
+  params.set(
+    "selected",
+    Object.keys(quantities).join(",")
+  );
+
+  for (const [id, quantity] of Object.entries(quantities)) {
+    params.set(id, String(cleanQuantity(quantity)));
+  }
+
+  if (customMaterials.length > 0) {
     params.set(
-      material.id,
-      String(cleanQuantity(quantities[material.id] ?? 0))
+      "custom",
+      JSON.stringify(
+        customMaterials.map((material) => ({
+          id: material.id,
+          name: material.name,
+          factor: material.factor,
+        }))
+      )
     );
-  });
+  }
 
   return params.toString();
+}
+
+export function decodeScenario(query: string): Scenario {
+  if (!query) {
+    return {
+      quantities: { ...housePreset },
+      customMaterials: [],
+    };
+  }
+
+  const params = new URLSearchParams(query);
+  const customMaterials: Material[] = [];
+
+  try {
+    const raw = params.get("custom");
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed.slice(0, 20)) {
+        if (
+          typeof entry !== "object" ||
+          entry === null
+        ) continue;
+
+        const item = entry as Record<string, unknown>;
+
+        if (
+          typeof item.id !== "string" ||
+          !/^custom-[a-zA-Z0-9-]+$/.test(item.id) ||
+          typeof item.name !== "string" ||
+          !item.name.trim() ||
+          typeof item.factor !== "number" ||
+          !Number.isFinite(item.factor) ||
+          item.factor < 0
+        ) continue;
+
+        if (
+          customMaterials.some((m) => m.id === item.id)
+        ) continue;
+
+        customMaterials.push({
+          id: item.id,
+          name: item.name.trim().slice(0, 80),
+          unit: "kg",
+          factor: cleanFactor(item.factor),
+          source: "User-provided emission factor (unverified)",
+          custom: true,
+        });
+      }
+    }
+  } catch {
+    // Ignore malformed custom-material data.
+  }
+
+  const allowed = new Set(
+    getAllMaterials(customMaterials).map((m) => m.id)
+  );
+
+  const selected = params.get("selected");
+
+  const ids = selected !== null
+    ? selected.split(",").filter(Boolean)
+    : Array.from(allowed).filter((id) => params.has(id));
+
+  const quantities: Quantities = {};
+
+  for (const id of ids) {
+    if (!allowed.has(id)) continue;
+
+    quantities[id] = cleanQuantity(
+      Number(params.get(id) ?? 0)
+    );
+  }
+
+  return { quantities, customMaterials };
+}
+
+// Backward-compatible functions for existing code.
+export function encodeQuantities(
+  quantities: Quantities
+): string {
+  return encodeScenario(quantities);
 }
 
 export function decodeQuantities(
   query: string
 ): Quantities {
-  const params = new URLSearchParams();
-
-  // Parse the query that comes from the calculator.
-  const incoming = new URLSearchParams(query);
-
-  materials.forEach((material) => {
-    const value = incoming.get(material.id);
-
-    params.set(
-      material.id,
-      value === null
-        ? String(housePreset[material.id])
-        : value
-    );
-  });
-
-  return Object.fromEntries(
-    materials.map((material) => [
-      material.id,
-      cleanQuantity(
-        Number(params.get(material.id))
-      ),
-    ])
-  );
+  return decodeScenario(query).quantities;
 }
-
-export const databaseInfo = {
-  name: iceData.database,
-  publisher: iceData.publisher,
-  scope: iceData.scope,
-  license: iceData.license,
-};

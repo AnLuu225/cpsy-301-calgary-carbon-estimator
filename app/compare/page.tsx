@@ -1,40 +1,610 @@
+
 "use client";
-import { Suspense, useMemo, useState } from "react";
+
+import {
+  Suspense,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { HOUSE, materials, housePreset, calculateCarbon, decodeQuantities, cleanQuantity, formatNumber, type Quantities } from "../../lib/carbon";
+
+import {
+  HOUSE,
+  materials,
+  databaseInfo,
+  decodeScenario,
+  calculateCarbon,
+  cleanQuantity,
+  createCustomMaterial,
+  formatNumber,
+  getSelectedMaterials,
+  type Material,
+  type Quantities,
+} from "../../lib/carbon";
+
+type Side = "A" | "B";
 
 function CompareContent() {
   const searchParams = useSearchParams();
   const query = searchParams.toString();
-  const starting = useMemo(()=>decodeQuantities(query),[query]);
-  // Remount when the route's query changes to initialize the scenarios from calculator data.
-  return <Comparison key={query} starting={starting}/>;
+
+  const initial = useMemo(
+    () => decodeScenario(query),
+    [query]
+  );
+
+  return (
+    <Comparison
+      key={query}
+      initialQuantities={initial.quantities}
+      initialCustomMaterials={initial.customMaterials}
+    />
+  );
 }
-function Comparison({starting}:{starting:Quantities}) {
-  const [baseline,setBaseline] = useState<Quantities>({...starting});
-  const [alternative,setAlternative] = useState<Quantities>({...starting, concrete: cleanQuantity(starting.concrete * 0.8)});
-  const [showResults,setShowResults] = useState(false);
-  const resultA = useMemo(()=>calculateCarbon(baseline),[baseline]);
-  const resultB = useMemo(()=>calculateCarbon(alternative),[alternative]);
+
+function Comparison({
+  initialQuantities,
+  initialCustomMaterials,
+}: {
+  initialQuantities: Quantities;
+  initialCustomMaterials: Material[];
+}) {
+  const [baseline, setBaseline] = useState<Quantities>({
+    ...initialQuantities,
+  });
+  const [alternative, setAlternative] = useState<Quantities>({
+    ...initialQuantities,
+  });
+
+  const [customMaterials, setCustomMaterials] = useState<Material[]>(
+    [...initialCustomMaterials]
+  );
+
+  const [newName, setNewName] = useState<Record<Side, string>>({
+    A: "",
+    B: "",
+  });
+  const [newMass, setNewMass] = useState<Record<Side, string>>({
+    A: "",
+    B: "",
+  });
+  const [newFactor, setNewFactor] = useState<Record<Side, string>>({
+    A: "",
+    B: "",
+  });
+  const [errors, setErrors] = useState<Record<Side, string>>({
+    A: "",
+    B: "",
+  });
+  const [catalogChoices, setCatalogChoices] =
+    useState<Record<Side, string>>({ A: "", B: "" });
+
+  const [showResults, setShowResults] = useState(false);
+
+  const resultA = useMemo(
+    () => calculateCarbon(baseline, customMaterials),
+    [baseline, customMaterials]
+  );
+  const resultB = useMemo(
+    () => calculateCarbon(alternative, customMaterials),
+    [alternative, customMaterials]
+  );
+
   const difference = resultB.total - resultA.total;
   const absoluteDifference = Math.abs(difference);
-  const percentage = resultA.total>0?difference/resultA.total*100:null;
-  const largestTotal = Math.max(resultA.total,resultB.total);
-  function edit(which:"A"|"B", id:string, raw:string){(which==="A"?setBaseline:setAlternative)(p=>({...p,[id]:cleanQuantity(Number(raw))}));setShowResults(false);}
-  function reset(){setBaseline({...housePreset});setAlternative({...housePreset, concrete:housePreset.concrete*0.8});setShowResults(false);}
-  function panel(which:"A"|"B", values:Quantities){return <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><div className="mb-6 flex items-center justify-between"><div><p className="text-sm font-semibold text-emerald-700">Scenario {which}</p><h2 className="mt-2 text-2xl font-bold">{which==="A"?"Baseline House":"Alternative Materials"}</h2></div><span className="rounded-xl bg-emerald-100 px-4 py-2 font-semibold text-emerald-800">{which}</span></div><div className="space-y-3 rounded-xl bg-slate-50 p-4"><p><strong>Building:</strong> {HOUSE.name}</p><p><strong>Location:</strong> {HOUSE.location}</p><p><strong>Floor Area:</strong> {HOUSE.floorArea} m²</p></div><p className="mt-5 text-sm leading-6 text-slate-600">Please enter the quantity used for each material.</p><div className="mt-5 space-y-4">{materials.map(m=><div key={m.id} className="rounded-xl border border-slate-200 p-4"><label htmlFor={`${which}-${m.id}`} className="font-semibold">{m.name}</label><p className="mt-1 text-xs text-slate-500">Example factor: {m.factor} kg CO₂e/{m.unit}</p><label htmlFor={`${which}-${m.id}`} className="mt-3 block text-sm text-slate-600">Quantity ({m.unit})</label><input id={`${which}-${m.id}`} type="number" min="0" step="any" value={values[m.id]??0} onChange={e=>edit(which,m.id,e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-4 py-3"/></div>)}</div><button type="button" onClick={()=>{(which==="A"?setBaseline:setAlternative)({...housePreset});setShowResults(false);}} className="mt-5 rounded-lg bg-emerald-700 px-5 py-3 text-sm font-semibold text-white">Load Building Preset</button></section>}
-  return <div className="min-h-screen bg-[#f5f7f4] text-slate-900">
-    <header className="border-b border-slate-200 bg-white shadow-sm"><nav className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-5"><Link href="/" className="flex items-center gap-3"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-700 to-teal-500 text-xl font-bold text-white">C</span><span><span className="block text-xl font-extrabold"><span className="text-emerald-700">Carbon</span>Estimator</span><span className="block text-xs font-medium uppercase tracking-[0.2em] text-slate-500">Embodied Carbon Tool</span></span></Link><Link href="/calculator" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">← Back to Calculator</Link></nav></header>
-    <main className="mx-auto max-w-7xl px-6 py-12"><p className="font-semibold text-emerald-700">Embodied Carbon Comparison</p><h1 className="mt-3 text-4xl font-bold">Compare Material Choices</h1><p className="mt-4 max-w-3xl text-slate-600">Let's take a closer look at the estimated embodied carbon emissions of two different material scenarios for the same small house and see how the materials chosen influence their overall environmental impact.</p><p className="mt-3 text-sm text-slate-500">Both scenarios use the same hypothetical {HOUSE.floorArea} m² house in downtown Calgary. Only the material quantities change.</p>
-      <div className="mt-9 grid gap-8 lg:grid-cols-2">{panel("A",baseline)}{panel("B",alternative)}</div><div className="mt-8 flex flex-wrap gap-4"><button type="button" onClick={()=>{setShowResults(true);requestAnimationFrame(()=>document.getElementById("comparison-results")?.scrollIntoView({behavior:"smooth",block:"start"}));}} className="rounded-xl bg-emerald-700 px-8 py-4 font-semibold text-white shadow-md">Compare Carbon Emissions →</button><button type="button" onClick={reset} className="rounded-xl border border-slate-300 bg-white px-8 py-4 font-semibold">Reset Comparison</button></div>
-      {showResults&&<section id="comparison-results" className="mt-12 space-y-8"><div><p className="font-semibold text-emerald-700">Carbon Comparison Results</p><h2 className="mt-3 text-3xl font-bold">Your House Scenario Comparison</h2></div><div className="grid gap-6 md:grid-cols-3">{[{title:"Scenario A · Baseline",num:resultA.total,unit:"kg CO₂e"},{title:"Scenario B · Alternative",num:resultB.total,unit:"kg CO₂e"},{title:"Absolute Difference",num:absoluteDifference,unit:"kg CO₂e"}].map(x=><div key={x.title} className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm"><p className="text-sm text-slate-500">{x.title}</p><p className="mt-5 text-3xl font-bold text-emerald-800">{formatNumber(x.num)}</p><p className="mt-2 text-sm text-slate-600">{x.unit}</p></div>)}</div>
-      <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-7"><h3 className="text-xl font-bold text-emerald-900">Comparison Summary</h3><p className="mt-3 leading-7 text-emerald-900">{difference===0?"Both material scenarios have the same estimated embodied carbon emissions.":difference<0?"Scenario B has lower estimated emissions than the baseline for the entered material quantities.":"Scenario B has higher estimated emissions than the baseline for the entered material quantities."}</p><p className="mt-3 text-sm leading-6 text-emerald-800">The difference is based on the material quantities entered for the same house. {percentage===null?"A percentage change is unavailable when baseline emissions are zero.":`Change relative to the baseline: ${difference>0?"+":""}${formatNumber(percentage)}%.`}</p></section>
-      <section className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm"><h3 className="text-2xl font-bold">Total Carbon Comparison</h3><p className="mt-2 text-sm text-slate-600">Visual comparison of estimated embodied carbon emissions.</p><div className="mt-8 space-y-7">{[{label:"Scenario A",total:resultA.total,color:"bg-emerald-700"},{label:"Scenario B",total:resultB.total,color:"bg-teal-500"}].map(x=><div key={x.label}><div className="mb-3 flex justify-between gap-2"><span className="font-semibold">{x.label}</span><span className="text-sm text-slate-600">{formatNumber(x.total)} kg CO₂e</span></div><div className="h-6 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${x.color}`} style={{width:`${largestTotal>0?x.total/largestTotal*100:0}%`}}/></div></div>)}</div></section>
-      <section className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm"><h3 className="text-2xl font-bold">Floor Area Carbon Comparison</h3><p className="mt-2 text-sm text-slate-600">Both scenarios use the same floor area of {HOUSE.floorArea} m².</p><div className="mt-7 grid gap-5 md:grid-cols-2">{[{label:"Scenario A",value:resultA.intensity},{label:"Scenario B",value:resultB.intensity}].map(x=><div key={x.label} className="rounded-xl bg-emerald-50 p-6"><p className="text-sm font-semibold text-emerald-800">{x.label}</p><p className="mt-4 text-3xl font-bold text-emerald-800">{formatNumber(x.value)}</p><p className="mt-2 text-sm text-slate-600">kg CO₂e/m²</p></div>)}</div></section>
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="p-7"><h3 className="text-2xl font-bold">Material Emissions Comparison</h3><p className="mt-2 text-sm text-slate-600">Compare the estimated contribution of each material in both scenarios.</p></div><div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left"><thead className="bg-slate-100 text-sm text-slate-600"><tr>{["Material","Scenario A","Scenario B","Difference"].map(s=><th key={s} className="px-6 py-4">{s}</th>)}</tr></thead><tbody>{materials.map((m,i)=>{const a=resultA.results[i].emissions,b=resultB.results[i].emissions;return <tr key={m.id} className="border-t border-slate-100"><td className="px-6 py-4 font-medium">{m.name}</td><td className="px-6 py-4">{formatNumber(a)}</td><td className="px-6 py-4">{formatNumber(b)}</td><td className="px-6 py-4">{formatNumber(Math.abs(a-b))}</td></tr>})}</tbody></table></div><p className="px-6 py-4 text-xs text-slate-500">All emissions and differences are shown in kg CO₂e.</p></section>
-      <section className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm leading-6 text-amber-900"><strong>Educational Demonstration:</strong> This comparison relies on example emission factors and quantities of building materials. The fixed downtown Calgary location does not make the factors Calgary-specific. The example does not reflect a full lifecycle assessment, so results should not be used for professional engineering or procurement decisions.</section></section>}
-    </main>
-  </div>
+  const percentage = resultA.total > 0
+    ? difference / resultA.total * 100
+    : null;
+
+  function updateQuantity(side: Side, id: string, value: string) {
+    const setter = side === "A" ? setBaseline : setAlternative;
+
+    setter((prev) => ({
+      ...prev,
+      [id]: cleanQuantity(Number(value)),
+    }));
+    setShowResults(false);
+  }
+
+  function removeMaterial(side: Side, id: string) {
+    const setter = side === "A" ? setBaseline : setAlternative;
+
+    setter((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+
+    setShowResults(false);
+  }
+
+  function addCatalog(side: Side) {
+    const id = catalogChoices[side];
+    if (!id) return;
+
+    const setter = side === "A" ? setBaseline : setAlternative;
+    setter((prev) => ({ ...prev, [id]: 0 }));
+
+    setCatalogChoices((prev) => ({ ...prev, [side]: "" }));
+    setShowResults(false);
+  }
+
+  function addCustom(side: Side, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    const name = newName[side].trim();
+    const massText = newMass[side].trim();
+    const factorText = newFactor[side].trim();
+    const mass = Number(massText);
+    const factor = Number(factorText);
+
+    const values = side === "A" ? baseline : alternative;
+    const existing = getSelectedMaterials(values, customMaterials);
+
+    if (
+      !name ||
+      name.length > 80 ||
+      !massText ||
+      !factorText ||
+      !Number.isFinite(mass) ||
+      !Number.isFinite(factor) ||
+      mass < 0 ||
+      factor < 0 ||
+      mass > 100000000 ||
+      factor > 1000000
+    ) {
+      setErrors((prev) => ({
+        ...prev,
+        [side]: "Enter a valid name, mass, and emission factor.",
+      }));
+      return;
+    }
+
+    if (
+      existing.some(
+        (m) => m.name.toLowerCase() === name.toLowerCase()
+      )
+    ) {
+      setErrors((prev) => ({
+        ...prev,
+        [side]: "A selected material already uses this name.",
+      }));
+      return;
+    }
+
+    const material = createCustomMaterial(name, factor);
+
+    setCustomMaterials((prev) => [...prev, material]);
+
+    const setter = side === "A" ? setBaseline : setAlternative;
+    setter((prev) => ({
+      ...prev,
+      [material.id]: mass,
+    }));
+
+    setNewName((prev) => ({ ...prev, [side]: "" }));
+    setNewMass((prev) => ({ ...prev, [side]: "" }));
+    setNewFactor((prev) => ({ ...prev, [side]: "" }));
+    setErrors((prev) => ({ ...prev, [side]: "" }));
+    setShowResults(false);
+  }
+
+  function scenarioPanel(side: Side) {
+    const values = side === "A" ? baseline : alternative;
+    const selected = getSelectedMaterials(values, customMaterials);
+
+    const available = materials.filter(
+      (material) => !(material.id in values)
+    );
+
+    return (
+      <section className="rounded-2xl border bg-white p-6 shadow-sm">
+        <p className="text-sm font-semibold text-emerald-700">
+          Scenario {side}
+        </p>
+        <h2 className="mt-2 text-2xl font-bold">
+          {side === "A" ? "Baseline Materials" : "Alternative Materials"}
+        </h2>
+
+        <div className="mt-6 rounded-xl bg-slate-50 p-4 text-sm">
+          <p><strong>House:</strong> {HOUSE.name}</p>
+          <p className="mt-2">
+            <strong>Floor Area:</strong> {HOUSE.floorArea} m²
+          </p>
+          <p className="mt-2">
+            <strong>Location:</strong> {HOUSE.location}
+          </p>
+        </div>
+
+        <div className="mt-6 space-y-4">
+          {selected.map((material) => (
+            <div
+              key={material.id}
+              className="rounded-xl border border-slate-200 p-4"
+            >
+              <div className="flex justify-between gap-3">
+                <div>
+                  <h3 className="font-bold">{material.name}</h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {material.custom
+                      ? "Custom · User-provided factor"
+                      : "ICE Educational factor"}
+                  </p>
+                  <p className="mt-2 text-sm">
+                    {formatNumber(material.factor)} kg CO₂e/kg
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => removeMaterial(side, material.id)}
+                  className="h-fit text-sm font-semibold text-red-600"
+                >
+                  Remove
+                </button>
+              </div>
+
+              <label
+                htmlFor={`${side}-${material.id}`}
+                className="mt-4 block text-sm font-semibold"
+              >
+                Material Mass (kg)
+              </label>
+              <input
+                id={`${side}-${material.id}`}
+                type="number"
+                min="0"
+                step="any"
+                value={values[material.id] ?? 0}
+                onChange={(event) =>
+                  updateQuantity(side, material.id, event.target.value)
+                }
+                className="mt-2 w-full rounded-xl border px-4 py-3"
+              />
+            </div>
+          ))}
+
+          {selected.length === 0 && (
+            <p className="rounded-xl bg-slate-50 p-5 text-slate-500">
+              No materials selected.
+            </p>
+          )}
+        </div>
+
+        {/* ADD ICE MATERIAL */}
+        <div className="mt-6 rounded-xl bg-emerald-50 p-5">
+          <h3 className="font-bold text-emerald-900">
+            Add ICE Material
+          </h3>
+          <select
+            aria-label={`ICE material for Scenario ${side}`}
+            value={catalogChoices[side]}
+            onChange={(event) =>
+              setCatalogChoices((prev) => ({
+                ...prev,
+                [side]: event.target.value,
+              }))
+            }
+            className="mt-3 w-full rounded-xl border bg-white px-4 py-3"
+          >
+            <option value="">Select material...</option>
+            {available.map((material) => (
+              <option key={material.id} value={material.id}>
+                {material.name}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => addCatalog(side)}
+            disabled={!catalogChoices[side]}
+            className="mt-3 rounded-xl bg-emerald-700 px-5 py-3 font-semibold text-white disabled:opacity-50"
+          >
+            Add ICE Material
+          </button>
+        </div>
+
+        {/* ADD MANUAL MATERIAL */}
+        <form
+          onSubmit={(event) => addCustom(side, event)}
+          className="mt-6 rounded-xl border-2 border-dashed border-teal-300 bg-teal-50 p-5"
+        >
+          <h3 className="font-bold text-teal-900">
+            + Add Custom Material
+          </h3>
+
+          <div className="mt-4 space-y-3">
+            <div>
+              <label
+                htmlFor={`${side}-new-name`}
+                className="text-sm font-semibold"
+              >
+                Material Name
+              </label>
+              <input
+                id={`${side}-new-name`}
+                value={newName[side]}
+                maxLength={80}
+                onChange={(event) =>
+                  setNewName((prev) => ({
+                    ...prev,
+                    [side]: event.target.value,
+                  }))
+                }
+                placeholder="e.g. Hempcrete"
+                className="mt-1 w-full rounded-xl border bg-white px-4 py-3"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor={`${side}-new-mass`}
+                className="text-sm font-semibold"
+              >
+                Mass (kg)
+              </label>
+              <input
+                id={`${side}-new-mass`}
+                type="number"
+                min="0"
+                step="any"
+                value={newMass[side]}
+                onChange={(event) =>
+                  setNewMass((prev) => ({
+                    ...prev,
+                    [side]: event.target.value,
+                  }))
+                }
+                className="mt-1 w-full rounded-xl border bg-white px-4 py-3"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor={`${side}-new-factor`}
+                className="text-sm font-semibold"
+              >
+                Emission Factor (kg CO₂e/kg)
+              </label>
+              <input
+                id={`${side}-new-factor`}
+                type="number"
+                min="0"
+                step="any"
+                value={newFactor[side]}
+                onChange={(event) =>
+                  setNewFactor((prev) => ({
+                    ...prev,
+                    [side]: event.target.value,
+                  }))
+                }
+                className="mt-1 w-full rounded-xl border bg-white px-4 py-3"
+              />
+            </div>
+          </div>
+
+          {errors[side] && (
+            <p role="alert" className="mt-3 text-sm text-red-700">
+              {errors[side]}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            className="mt-4 rounded-xl bg-teal-700 px-5 py-3 font-semibold text-white"
+          >
+            + Add Custom Material
+          </button>
+        </form>
+      </section>
+    );
+  }
+
+  const allResultIds = new Set([
+    ...resultA.results.map((m) => m.id),
+    ...resultB.results.map((m) => m.id),
+  ]);
+
+  const combinedMaterials = [
+    ...materials,
+    ...customMaterials,
+  ].filter((m) => allResultIds.has(m.id));
+
+  function emissionFor(
+    side: Side,
+    id: string
+  ): number {
+    const result = side === "A" ? resultA : resultB;
+    return result.results.find((m) => m.id === id)?.emissions ?? 0;
+  }
+
+  return (
+    <div className="min-h-screen bg-[#f5f7f4] text-slate-900">
+      <header className="border-b bg-white shadow-sm">
+        <nav className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-5">
+          <Link href="/" className="flex items-center gap-3">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-700 to-teal-500 text-xl font-bold text-white">
+              C
+            </span>
+            <span className="text-xl font-extrabold">
+              <span className="text-emerald-700">Carbon</span>
+              Estimator
+            </span>
+          </Link>
+          <Link
+            href="/calculator"
+            className="rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-3 font-semibold text-emerald-900"
+          >
+            ← Back to Calculator
+          </Link>
+        </nav>
+      </header>
+
+      <main className="mx-auto max-w-7xl px-6 py-12">
+        <p className="font-semibold text-emerald-700">
+          Embodied Carbon Comparison
+        </p>
+        <h1 className="mt-3 text-4xl font-bold">
+          Compare Material Scenarios
+        </h1>
+        <p className="mt-4 max-w-3xl text-slate-600">
+          Compare two material configurations for the same
+          {` ${HOUSE.floorArea} m² `}house in downtown Calgary.
+          Each scenario can contain different ICE or custom materials.
+        </p>
+
+        <div className="mt-9 grid gap-8 lg:grid-cols-2">
+          {scenarioPanel("A")}
+          {scenarioPanel("B")}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowResults(true)}
+          className="mt-8 rounded-xl bg-emerald-700 px-8 py-4 font-bold text-white hover:bg-emerald-800"
+        >
+          Compare Carbon Emissions →
+        </button>
+
+        {showResults && (
+          <section className="mt-12 space-y-8">
+            <h2 className="text-3xl font-bold">
+              Carbon Comparison Results
+            </h2>
+
+            <div className="grid gap-5 md:grid-cols-3">
+              {[
+                { label: "Scenario A", value: resultA.total },
+                { label: "Scenario B", value: resultB.total },
+                {
+                  label: "Absolute Difference",
+                  value: absoluteDifference,
+                },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="rounded-2xl border bg-white p-7"
+                >
+                  <p className="text-sm text-slate-500">{item.label}</p>
+                  <p className="mt-4 text-3xl font-bold text-emerald-800">
+                    {formatNumber(item.value)}
+                  </p>
+                  <p className="mt-2 text-sm text-slate-600">
+                    kg CO₂e
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <section className="rounded-2xl border border-emerald-200 bg-emerald-50 p-7">
+              <h3 className="text-xl font-bold text-emerald-950">
+                Comparison Summary
+              </h3>
+              <p className="mt-3 text-emerald-900">
+                {difference < 0
+                  ? "Scenario B has lower estimated emissions."
+                  : difference > 0
+                  ? "Scenario B has higher estimated emissions."
+                  : "Both scenarios have equal estimated emissions."}
+              </p>
+              <p className="mt-3 text-sm text-emerald-900">
+                {percentage === null
+                  ? "Percentage unavailable when baseline is zero."
+                  : `Change from baseline: ${
+                      percentage > 0 ? "+" : ""
+                    }${formatNumber(percentage)}%.`}
+              </p>
+            </section>
+
+            <div className="grid gap-5 md:grid-cols-2">
+              {[
+                { label: "Scenario A", value: resultA.intensity },
+                { label: "Scenario B", value: resultB.intensity },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  className="rounded-2xl border bg-white p-7"
+                >
+                  <p className="text-sm text-slate-500">
+                    {item.label} Carbon Intensity
+                  </p>
+                  <p className="mt-4 text-3xl font-bold text-emerald-800">
+                    {formatNumber(item.value)}
+                  </p>
+                  <p className="mt-2 text-sm text-slate-600">
+                    kg CO₂e/m²
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <section className="overflow-hidden rounded-2xl border bg-white">
+              <div className="p-7">
+                <h3 className="text-2xl font-bold">
+                  Material Comparison
+                </h3>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[650px] text-left text-sm">
+                  <thead className="bg-slate-100">
+                    <tr>
+                      <th className="p-4">Material</th>
+                      <th className="p-4">Scenario A</th>
+                      <th className="p-4">Scenario B</th>
+                      <th className="p-4">Difference (B − A)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {combinedMaterials.map((material) => {
+                      const a = emissionFor("A", material.id);
+                      const b = emissionFor("B", material.id);
+
+                      return (
+                        <tr key={material.id} className="border-t">
+                          <td className="p-4">
+                            <p className="font-semibold">
+                              {material.name}
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              {material.custom
+                                ? "User-provided factor"
+                                : "ICE factor"}
+                            </p>
+                          </td>
+                          <td className="p-4">{formatNumber(a)}</td>
+                          <td className="p-4">{formatNumber(b)}</td>
+                          <td className="p-4">{formatNumber(b - a)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <p className="p-4 text-xs text-slate-500">
+                All emissions are in kg CO₂e.
+              </p>
+            </section>
+          </section>
+        )}
+
+        <section className="mt-10 rounded-xl border border-amber-200 bg-amber-50 p-6 text-sm leading-7 text-amber-900">
+          <strong>Educational use only.</strong> ICE factors come
+          from {` ${databaseInfo.name}`}. Custom factors are
+          provided by users and are not verified. This is a
+          simplified material-production estimate, not a complete
+          lifecycle assessment.
+        </section>
+      </main>
+    </div>
+  );
 }
-export default function ComparePage(){return <Suspense fallback={<p className="p-10">Loading comparison...</p>}><CompareContent/></Suspense>}
+
+export default function ComparePage() {
+  return (
+    <Suspense fallback={<p className="p-10">Loading comparison...</p>}>
+      <CompareContent />
+    </Suspense>
+  );
+}

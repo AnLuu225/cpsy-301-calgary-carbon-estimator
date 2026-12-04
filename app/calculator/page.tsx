@@ -9,11 +9,14 @@ import {
   HOUSE,
   materials,
   housePreset,
-  calculateCarbon,
-  encodeQuantities,
-  formatNumber,
-  cleanQuantity,
   databaseInfo,
+  calculateCarbon,
+  cleanQuantity,
+  createCustomMaterial,
+  encodeScenario,
+  formatNumber,
+  getSelectedMaterials,
+  type Material,
   type Quantities,
 } from "../../lib/carbon";
 
@@ -23,585 +26,550 @@ export default function CalculatorPage() {
   const [quantities, setQuantities] = useState<Quantities>({
     ...housePreset,
   });
+  const [customMaterials, setCustomMaterials] = useState<Material[]>([]);
+  const [catalogChoice, setCatalogChoice] = useState("");
+
+  const [customName, setCustomName] = useState("");
+  const [customMass, setCustomMass] = useState("");
+  const [customFactor, setCustomFactor] = useState("");
+  const [formError, setFormError] = useState("");
 
   const [calculated, setCalculated] = useState(false);
-  const [presetLoaded, setPresetLoaded] = useState(false);
 
-  // Calculate using the ICE emission factors from lib/carbon.ts
-  const { results, total, intensity } = useMemo(
-    () => calculateCarbon(quantities),
-    [quantities]
+  const calculation = useMemo(
+    () => calculateCarbon(quantities, customMaterials),
+    [quantities, customMaterials]
   );
 
-  const largestContributor = useMemo(() => {
-    if (total <= 0) return null;
+  const selectedMaterials = getSelectedMaterials(
+    quantities,
+    customMaterials
+  );
 
-    return results.reduce((largest, current) =>
-      current.emissions > largest.emissions ? current : largest
-    );
-  }, [results, total]);
+  const availableCatalogMaterials = materials.filter(
+    (m) => !(m.id in quantities)
+  );
 
-  // Update material quantities
+  const largest = calculation.total > 0
+    ? calculation.results.reduce(
+        (a, b) => b.emissions > a.emissions ? b : a
+      )
+    : null;
+
   function updateQuantity(id: string, value: string) {
-    const quantity = cleanQuantity(Number(value));
+    setQuantities((prev) => ({
+      ...prev,
+      [id]: cleanQuantity(Number(value)),
+    }));
+    setCalculated(false);
+  }
 
-    setQuantities((previous) => ({
-      ...previous,
-      [id]: quantity,
+  function addCatalogMaterial() {
+    if (!catalogChoice || catalogChoice in quantities) return;
+
+    setQuantities((prev) => ({
+      ...prev,
+      [catalogChoice]: 0,
     }));
 
+    setCatalogChoice("");
     setCalculated(false);
-    setPresetLoaded(false);
   }
 
-  // Load example material quantities
-  function loadPreset() {
-    setQuantities({ ...housePreset });
+  function addCustomMaterial(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFormError("");
+
+    const name = customName.trim();
+    const mass = Number(customMass);
+    const factor = Number(customFactor);
+
+    if (!name) {
+      setFormError("Please enter a material name.");
+      return;
+    }
+
+    if (name.length > 80) {
+      setFormError("Material names must be 80 characters or less.");
+      return;
+    }
+
+    if (
+      customMass.trim() === "" ||
+      !Number.isFinite(mass) ||
+      mass < 0 ||
+      mass > 100000000
+    ) {
+      setFormError("Enter a valid material mass in kilograms.");
+      return;
+    }
+
+    if (
+      customFactor.trim() === "" ||
+      !Number.isFinite(factor) ||
+      factor < 0 ||
+      factor > 1000000
+    ) {
+      setFormError("Enter a valid, non-negative emission factor.");
+      return;
+    }
+
+    if (
+      selectedMaterials.some(
+        (m) => m.name.toLowerCase() === name.toLowerCase()
+      )
+    ) {
+      setFormError("A selected material already has that name.");
+      return;
+    }
+
+    const material = createCustomMaterial(name, factor);
+
+    setCustomMaterials((prev) => [...prev, material]);
+    setQuantities((prev) => ({
+      ...prev,
+      [material.id]: mass,
+    }));
+
+    setCustomName("");
+    setCustomMass("");
+    setCustomFactor("");
     setCalculated(false);
-    setPresetLoaded(true);
   }
 
-  // Reset all quantities
-  function resetCalculator() {
-    const emptyQuantities: Quantities = {};
-
-    materials.forEach((material) => {
-      emptyQuantities[material.id] = 0;
+  function removeMaterial(id: string) {
+    setQuantities((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
     });
 
-    setQuantities(emptyQuantities);
+    setCustomMaterials((prev) =>
+      prev.filter((material) => material.id !== id)
+    );
+
     setCalculated(false);
-    setPresetLoaded(false);
   }
 
-  // Calculate embodied carbon
-  function handleCalculate() {
-    setCalculated(true);
+  function loadPreset() {
+    setQuantities({ ...housePreset });
+    setCustomMaterials([]);
+    setCatalogChoice("");
+    setCalculated(false);
   }
 
-  // Navigate to full results with current material quantities
-  function handleViewResults() {
-    const query = encodeQuantities(quantities);
-    router.push(`/results?${query}`);
+  function clearQuantities() {
+    setQuantities((prev) =>
+      Object.fromEntries(
+        Object.keys(prev).map((id) => [id, 0])
+      )
+    );
+    setCalculated(false);
   }
 
-  // Navigate to material comparison
-  function handleCompare() {
-    const query = encodeQuantities(quantities);
-    router.push(`/compare?${query}`);
+  function goTo(path: "results" | "compare") {
+    const query = encodeScenario(quantities, customMaterials);
+    router.push(`/${path}?${query}`);
   }
 
   return (
     <div className="min-h-screen bg-[#f5f7f4] text-slate-900">
-      {/* NAVIGATION */}
-      <header className="border-b border-slate-200 bg-white shadow-sm">
-        <nav className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-5">
+      <header className="border-b bg-white shadow-sm">
+        <nav className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-5">
           <Link href="/" className="flex items-center gap-3">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-700 to-teal-500 text-xl font-bold text-white shadow-md">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-700 to-teal-500 text-xl font-bold text-white">
               C
             </span>
-
-            <span>
-              <span className="block text-xl font-extrabold tracking-tight">
-                <span className="text-emerald-700">Carbon</span>
-                Estimator
-              </span>
-
-              <span className="block text-xs font-medium uppercase tracking-[0.2em] text-slate-500">
-                Embodied Carbon Tool
-              </span>
+            <span className="text-xl font-extrabold">
+              <span className="text-emerald-700">Carbon</span>
+              Estimator
             </span>
           </Link>
 
           <Link
             href="/"
-            className="rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-3 text-sm font-semibold text-emerald-900 transition hover:bg-emerald-100"
+            className="rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-3 text-sm font-semibold text-emerald-900"
           >
             ← Back to Home
           </Link>
         </nav>
       </header>
 
-      {/* MAIN CONTENT */}
       <main className="mx-auto max-w-7xl px-6 py-12">
-        {/* PAGE HEADING */}
-        <div className="mb-10">
-          <p className="font-semibold text-emerald-700">
-            Embodied Carbon Calculator
-          </p>
+        <p className="font-semibold text-emerald-700">
+          Calgary House Project
+        </p>
+        <h1 className="mt-3 text-4xl font-bold">
+          Calculate Building Emissions
+        </h1>
+        <p className="mt-4 max-w-3xl text-slate-600">
+          Select ICE reference materials or manually add custom materials
+          with user-provided emission factors.
+        </p>
 
-          <h1 className="mt-3 text-4xl font-bold tracking-tight">
-            Calculate Building Emissions
-          </h1>
-
-          <p className="mt-4 max-w-3xl text-lg leading-8 text-slate-600">
-            Explore the estimated embodied carbon emissions of a small
-            residential house in downtown Calgary using material emission
-            factors from the ICE Database Educational V5.0.
-          </p>
-        </div>
-
-        {/* PROJECT INFORMATION */}
-        <section className="mb-8 rounded-2xl border border-emerald-200 bg-emerald-50 p-6">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold uppercase tracking-wide text-white">
-              Calgary House Project
-            </span>
-
-            <span className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-emerald-800">
-              Educational Prototype
-            </span>
-          </div>
-
-          <h2 className="mt-5 text-2xl font-bold text-emerald-950">
+        <section className="mt-8 rounded-2xl border border-emerald-200 bg-emerald-50 p-6">
+          <h2 className="text-2xl font-bold text-emerald-950">
             {HOUSE.name}
           </h2>
-
-          <p className="mt-2 text-emerald-900">
-            {HOUSE.location}
-          </p>
+          <p className="mt-2 text-emerald-900">{HOUSE.location}</p>
 
           <div className="mt-5 flex flex-wrap gap-4">
-            <div className="rounded-xl bg-white px-5 py-4">
-              <p className="text-xs text-slate-500">
-                Floor Area
-              </p>
-
-              <p className="mt-1 text-xl font-bold text-emerald-800">
+            <div className="rounded-xl bg-white p-4">
+              <p className="text-xs text-slate-500">Floor Area</p>
+              <p className="text-xl font-bold text-emerald-800">
                 {HOUSE.floorArea} m²
               </p>
             </div>
-
-            <div className="rounded-xl bg-white px-5 py-4">
-              <p className="text-xs text-slate-500">
-                Material Categories
-              </p>
-
-              <p className="mt-1 text-xl font-bold text-emerald-800">
-                {materials.length}
-              </p>
-            </div>
-
-            <div className="rounded-xl bg-white px-5 py-4">
-              <p className="text-xs text-slate-500">
-                Assessment Boundary
-              </p>
-
-              <p className="mt-1 text-xl font-bold text-emerald-800">
-                A1–A3
+            <div className="rounded-xl bg-white p-4">
+              <p className="text-xs text-slate-500">Selected Materials</p>
+              <p className="text-xl font-bold text-emerald-800">
+                {selectedMaterials.length}
               </p>
             </div>
           </div>
-
-          <p className="mt-5 text-sm leading-6 text-emerald-900">
-            This project uses a hypothetical house design and example material
-            quantities. The emission factors are obtained from the educational
-            ICE database and are not specific to Calgary suppliers.
-          </p>
         </section>
 
-        {/* CALCULATOR GRID */}
-        <div className="grid items-start gap-8 lg:grid-cols-3">
-          {/* LEFT COLUMN */}
+        <div className="mt-8 grid items-start gap-8 lg:grid-cols-3">
           <div className="space-y-8 lg:col-span-2">
-            {/* BUILDING INFORMATION */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+            <section className="rounded-2xl border bg-white p-7 shadow-sm">
               <h2 className="text-2xl font-bold">
                 1. Building Information
               </h2>
 
-              <p className="mt-2 text-slate-600">
-                The building type and location are fixed to match the
-                current project scope.
-              </p>
-
-              <div className="mt-7 grid gap-5 sm:grid-cols-2">
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    Building Type
-                  </label>
-
-                  <div className="rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-slate-800">
+                  <p className="mb-2 text-sm font-semibold">Building Type</p>
+                  <div className="rounded-xl bg-slate-50 p-4">
                     {HOUSE.name}
                   </div>
                 </div>
-
                 <div>
-                  <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    Location
-                  </label>
-
-                  <div className="rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-slate-800">
+                  <p className="mb-2 text-sm font-semibold">Location</p>
+                  <div className="rounded-xl bg-slate-50 p-4">
                     Downtown Calgary, Alberta
                   </div>
                 </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    Floor Area
-                  </label>
-
-                  <div className="rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-slate-800">
-                    {HOUSE.floorArea} m²
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-semibold text-slate-700">
-                    Emission Factor Database
-                  </label>
-
-                  <div className="rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-slate-800">
-                    ICE Educational V5.0
-                  </div>
-                </div>
               </div>
 
-              {/* BUILDING PRESET */}
-              <div className="mt-8 rounded-xl border border-emerald-200 bg-emerald-50 p-6">
-                <h3 className="text-xl font-bold text-emerald-900">
-                  Building Material Presets
-                </h3>
-
-                <p className="mt-3 text-sm leading-7 text-emerald-800">
-                  Load example material quantities for the small Calgary
-                  house. You can modify these values to explore how
-                  different material choices affect embodied carbon emissions.
-                </p>
-
-                <button
-                  type="button"
-                  onClick={loadPreset}
-                  className="mt-5 rounded-xl bg-emerald-700 px-6 py-3 font-semibold text-white transition hover:bg-emerald-800"
-                >
-                  Load Building Preset
-                </button>
-
-                {presetLoaded && (
-                  <p
-                    className="mt-4 text-sm font-semibold text-emerald-800"
-                    role="status"
-                  >
-                    Example material quantities loaded successfully.
-                  </p>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={loadPreset}
+                className="mt-6 rounded-xl bg-emerald-700 px-6 py-3 font-semibold text-white hover:bg-emerald-800"
+              >
+                Load Building Preset
+              </button>
+              <p className="mt-2 text-xs text-slate-500">
+                Loading the preset resets your custom materials.
+              </p>
             </section>
 
-            {/* MATERIAL INPUTS */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-4">
+            <section className="rounded-2xl border bg-white p-7 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-2xl font-bold">
                     2. Building Materials
                   </h2>
-
                   <p className="mt-2 text-slate-600">
-                    Enter the mass of each building material in kilograms.
+                    All material quantities are entered in kilograms.
                   </p>
                 </div>
 
                 <button
                   type="button"
-                  onClick={resetCalculator}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
+                  onClick={clearQuantities}
+                  className="rounded-lg border px-4 py-2 text-sm font-semibold"
                 >
                   Clear Quantities
                 </button>
               </div>
 
-              <div className="mt-7 space-y-5">
-                {materials.map((material) => (
+              <div className="mt-7 space-y-4">
+                {selectedMaterials.map((material) => (
                   <div
                     key={material.id}
-                    className="rounded-xl border border-slate-200 p-5 transition hover:border-emerald-300"
+                    className="rounded-xl border border-slate-200 p-5"
                   >
-                    <div className="grid items-start gap-5 sm:grid-cols-2">
-                      {/* MATERIAL INFORMATION */}
+                    <div className="flex justify-between gap-3">
                       <div>
-                        <h3 className="text-lg font-bold text-slate-900">
+                        <h3 className="text-lg font-bold">
                           {material.name}
                         </h3>
-
-                        <p className="mt-2 text-sm text-slate-600">
-                          ICE Emission Factor
+                        <p className="mt-1 text-xs font-semibold text-emerald-700">
+                          {material.custom
+                            ? "CUSTOM · USER-PROVIDED FACTOR"
+                            : "ICE EDUCATIONAL FACTOR"}
                         </p>
-
-                        <p className="mt-1 font-semibold text-emerald-800">
-                          {material.factor.toFixed(5)} kg CO₂e/kg
+                        <p className="mt-2 text-sm">
+                          {formatNumber(material.factor)} kg CO₂e/kg
                         </p>
-
-                        <p className="mt-2 text-xs text-slate-500">
-                          Source: {material.source}
-                        </p>
-                      </div>
-
-                      {/* QUANTITY INPUT */}
-                      <div>
-                        <label
-                          htmlFor={material.id}
-                          className="mb-2 block text-sm font-semibold text-slate-700"
-                        >
-                          Material Mass (kg)
-                        </label>
-
-                        <input
-                          id={material.id}
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={quantities[material.id] ?? 0}
-                          onChange={(event) =>
-                            updateQuantity(
-                              material.id,
-                              event.target.value
-                            )
-                          }
-                          className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
-                        />
-
-                        <p className="mt-2 text-xs text-slate-500">
-                          Enter the total mass of this material used in
-                          the hypothetical house.
+                        <p className="mt-1 text-xs text-slate-500">
+                          {material.source}
                         </p>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => removeMaterial(material.id)}
+                        className="h-fit text-sm font-semibold text-red-600"
+                      >
+                        Remove
+                      </button>
                     </div>
+
+                    <label
+                      htmlFor={material.id}
+                      className="mt-5 block text-sm font-semibold"
+                    >
+                      Material Mass (kg)
+                    </label>
+                    <input
+                      id={material.id}
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={quantities[material.id] ?? 0}
+                      onChange={(event) =>
+                        updateQuantity(material.id, event.target.value)
+                      }
+                      className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 focus:border-emerald-600 focus:outline-none"
+                    />
                   </div>
                 ))}
               </div>
 
-              {/* CALCULATE BUTTON */}
+              <div className="mt-8 rounded-xl border border-emerald-200 bg-emerald-50 p-6">
+                <h3 className="text-xl font-bold text-emerald-900">
+                  Add an ICE Catalog Material
+                </h3>
+                <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+                  <select
+                    aria-label="ICE material"
+                    value={catalogChoice}
+                    onChange={(event) =>
+                      setCatalogChoice(event.target.value)
+                    }
+                    className="w-full flex-1 rounded-xl border border-emerald-300 bg-white px-4 py-3"
+                  >
+                    <option value="">Select a material...</option>
+                    {availableCatalogMaterials.map((material) => (
+                      <option key={material.id} value={material.id}>
+                        {material.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={addCatalogMaterial}
+                    disabled={!catalogChoice}
+                    className="rounded-xl bg-emerald-700 px-5 py-3 font-semibold text-white disabled:opacity-50"
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+
+              {/* MANUAL MATERIAL FORM */}
+              <form
+                onSubmit={addCustomMaterial}
+                className="mt-7 rounded-2xl border-2 border-dashed border-teal-300 bg-teal-50 p-6"
+              >
+                <h3 className="text-xl font-bold text-teal-950">
+                  + Add Custom Material Manually
+                </h3>
+                <p className="mt-2 text-sm leading-6 text-teal-900">
+                  Enter the name, mass, and emission factor of a material
+                  not available in the catalog. Custom factors are
+                  user-provided and have not been verified.
+                </p>
+
+                <div className="mt-5 space-y-4">
+                  <div>
+                    <label
+                      htmlFor="custom-name"
+                      className="block text-sm font-semibold"
+                    >
+                      Material Name
+                    </label>
+                    <input
+                      id="custom-name"
+                      type="text"
+                      value={customName}
+                      onChange={(event) => setCustomName(event.target.value)}
+                      maxLength={80}
+                      placeholder="e.g. Hempcrete"
+                      className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3"
+                    />
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="custom-mass"
+                        className="block text-sm font-semibold"
+                      >
+                        Material Mass (kg)
+                      </label>
+                      <input
+                        id="custom-mass"
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={customMass}
+                        onChange={(event) =>
+                          setCustomMass(event.target.value)
+                        }
+                        placeholder="e.g. 500"
+                        className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="custom-factor"
+                        className="block text-sm font-semibold"
+                      >
+                        Factor (kg CO₂e/kg)
+                      </label>
+                      <input
+                        id="custom-factor"
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={customFactor}
+                        onChange={(event) =>
+                          setCustomFactor(event.target.value)
+                        }
+                        placeholder="e.g. 0.12"
+                        className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {formError && (
+                  <p
+                    role="alert"
+                    className="mt-4 text-sm font-semibold text-red-700"
+                  >
+                    {formError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="mt-5 rounded-xl bg-teal-700 px-6 py-3 font-semibold text-white hover:bg-teal-800"
+                >
+                  + Add Custom Material
+                </button>
+              </form>
+
               <button
                 type="button"
-                onClick={handleCalculate}
-                className="mt-8 w-full rounded-xl bg-emerald-700 px-6 py-4 text-lg font-bold text-white shadow-md transition hover:bg-emerald-800"
+                onClick={() => setCalculated(true)}
+                disabled={selectedMaterials.length === 0}
+                className="mt-8 w-full rounded-xl bg-emerald-700 px-6 py-4 text-lg font-bold text-white disabled:opacity-50"
               >
                 Calculate Embodied Carbon
               </button>
             </section>
           </div>
 
-          {/* RIGHT COLUMN — RESULTS */}
           <aside className="lg:sticky lg:top-6">
-            <section className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+            <section className="rounded-2xl border bg-white p-7 shadow-sm">
               <h2 className="text-2xl font-bold">
                 3. Carbon Results
               </h2>
 
               {!calculated ? (
-                <div className="mt-7 rounded-xl bg-slate-50 px-5 py-10 text-center">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-2xl text-emerald-700">
-                    CO₂
-                  </div>
-
-                  <h3 className="mt-5 font-semibold text-slate-800">
-                    Ready to Calculate
-                  </h3>
-
-                  <p className="mt-3 text-sm leading-6 text-slate-500">
-                    Enter your building material quantities and click
-                    Calculate Embodied Carbon to view your results.
-                  </p>
-                </div>
+                <p className="mt-7 rounded-xl bg-slate-50 p-7 text-center text-slate-500">
+                  Add your materials and click Calculate to see the results.
+                </p>
               ) : (
                 <div className="mt-7">
-                  {/* TOTAL EMISSIONS */}
-                  <div className="rounded-xl bg-emerald-50 p-5">
-                    <p className="text-sm font-semibold text-emerald-800">
-                      Total Estimated Embodied Carbon
-                    </p>
+                  <p className="text-sm text-slate-500">
+                    Total Estimated Embodied Carbon
+                  </p>
+                  <p className="mt-3 break-words text-3xl font-bold text-emerald-800">
+                    {formatNumber(calculation.total)}
+                  </p>
+                  <p className="text-sm text-slate-600">kg CO₂e</p>
 
-                    <p className="mt-3 break-words text-4xl font-extrabold text-emerald-900">
-                      {formatNumber(total)}
-                    </p>
-
-                    <p className="mt-2 text-sm font-semibold text-emerald-800">
-                      kg CO₂e
-                    </p>
-                  </div>
-
-                  {/* EMISSIONS PER M² */}
-                  <div className="mt-4 rounded-xl bg-slate-50 p-5">
-                    <p className="text-sm text-slate-500">
+                  <div className="mt-5 rounded-xl bg-emerald-50 p-5">
+                    <p className="text-sm text-emerald-800">
                       Carbon Intensity
                     </p>
-
-                    <p className="mt-2 text-2xl font-bold text-slate-900">
-                      {formatNumber(intensity)}
+                    <p className="mt-2 text-2xl font-bold text-emerald-900">
+                      {formatNumber(calculation.intensity)}
                     </p>
-
-                    <p className="mt-1 text-sm text-slate-500">
+                    <p className="text-sm text-emerald-800">
                       kg CO₂e/m²
                     </p>
                   </div>
 
-                  {/* LARGEST CONTRIBUTOR */}
-                  {largestContributor && (
-                    <div className="mt-4 rounded-xl border border-slate-200 p-5">
-                      <p className="text-sm text-slate-500">
-                        Largest Material Contributor
-                      </p>
-
-                      <p className="mt-2 text-lg font-bold text-slate-900">
-                        {largestContributor.name}
-                      </p>
-
-                      <p className="mt-1 text-sm text-slate-600">
-                        {formatNumber(largestContributor.emissions)}
-                        {" "}kg CO₂e
-                      </p>
-
-                      <p className="mt-1 text-sm text-slate-500">
-                        {formatNumber(
-                          (largestContributor.emissions / total) * 100
-                        )}
-                        % of total emissions
-                      </p>
-                    </div>
+                  {largest && (
+                    <p className="mt-5 text-sm">
+                      <strong>Largest contributor:</strong>{" "}
+                      {largest.name}
+                    </p>
                   )}
 
-                  {/* MATERIAL BREAKDOWN */}
-                  <div className="mt-8">
-                    <h3 className="text-lg font-bold">
-                      Material Breakdown
-                    </h3>
+                  <h3 className="mt-7 font-bold">
+                    Material Breakdown
+                  </h3>
 
-                    <p className="mt-2 text-sm text-slate-500">
-                      Estimated emissions for each material.
-                    </p>
+                  <div className="mt-4 space-y-4">
+                    {calculation.results.map((material) => {
+                      const percentage = calculation.total > 0
+                        ? material.emissions / calculation.total * 100
+                        : 0;
 
-                    <div className="mt-6 space-y-5">
-                      {results.map((material) => {
-                        const percentage =
-                          total > 0
-                            ? (material.emissions / total) * 100
-                            : 0;
-
-                        return (
-                          <div key={material.id}>
-                            <div className="mb-2 flex justify-between gap-3 text-sm">
-                              <span className="font-medium text-slate-700">
-                                {material.name}
-                              </span>
-
-                              <span className="font-semibold text-slate-900">
-                                {formatNumber(material.emissions)}
-                              </span>
-                            </div>
-
-                            <div className="h-3 overflow-hidden rounded-full bg-slate-100">
-                              <div
-                                className="h-full rounded-full bg-emerald-600 transition-all"
-                                style={{
-                                  width: `${percentage}%`,
-                                }}
-                              />
-                            </div>
-
-                            <p className="mt-1 text-right text-xs text-slate-500">
-                              {formatNumber(percentage)}%
-                            </p>
+                      return (
+                        <div key={material.id}>
+                          <div className="mb-2 flex justify-between gap-2 text-xs">
+                            <span>{material.name}</span>
+                            <span>{formatNumber(material.emissions)}</span>
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="h-3 overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className="h-full rounded-full bg-emerald-600"
+                              style={{ width: `${percentage}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
 
-                  {/* FULL RESULTS BUTTON */}
                   <button
                     type="button"
-                    onClick={handleViewResults}
-                    className="mt-8 w-full rounded-xl bg-emerald-700 px-5 py-4 font-semibold text-white transition hover:bg-emerald-800"
+                    onClick={() => goTo("results")}
+                    className="mt-7 w-full rounded-xl bg-emerald-700 px-5 py-3 font-semibold text-white"
                   >
                     View Full Results →
-                  </button>
-
-                  {/* COMPARISON BUTTON */}
-                  <button
-                    type="button"
-                    onClick={handleCompare}
-                    className="mt-3 w-full rounded-xl border border-emerald-700 bg-white px-5 py-4 font-semibold text-emerald-800 transition hover:bg-emerald-50"
-                  >
-                    Compare Material Scenarios →
                   </button>
                 </div>
               )}
 
-              {/* DATABASE SOURCE */}
-              <div className="mt-8 border-t border-slate-200 pt-6">
-                <h3 className="text-sm font-bold text-slate-800">
-                  Emission Factor Source
-                </h3>
+              <button
+                type="button"
+                onClick={() => goTo("compare")}
+                className="mt-4 w-full rounded-xl border border-emerald-700 px-5 py-3 font-semibold text-emerald-800"
+              >
+                Compare Material Scenarios →
+              </button>
 
-                <p className="mt-3 text-sm text-slate-600">
-                  {databaseInfo.name}
-                </p>
-
-                <p className="mt-1 text-sm text-slate-600">
-                  Publisher: {databaseInfo.publisher}
-                </p>
-
-                <p className="mt-1 text-sm text-slate-600">
-                  Scope: {databaseInfo.scope}
-                </p>
-
-                <p className="mt-1 text-sm font-medium text-emerald-700">
-                  {databaseInfo.license}
-                </p>
-              </div>
-
-              {/* DISCLAIMER */}
-              <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4">
-                <p className="text-xs leading-6 text-amber-900">
-                  <strong>Educational Use Only:</strong> Emission factors
-                  are sourced from Circular Ecology&apos;s ICE Database
-                  Educational V5.0. Material quantities are hypothetical,
-                  and the factors are not verified for Calgary-specific
-                  construction suppliers. Results cover selected materials
-                  at the A1–A3 production stages only and do not represent
-                  a complete building lifecycle assessment.
+              <div className="mt-7 border-t pt-5 text-xs leading-6 text-slate-500">
+                <p>{databaseInfo.name}</p>
+                <p>{databaseInfo.license}</p>
+                <p className="mt-2">
+                  User-entered custom factors are unverified.
+                  Results are educational estimates, not a full LCA.
                 </p>
               </div>
             </section>
           </aside>
         </div>
-
-        {/* COMPARISON SECTION */}
-        <section className="mt-12 rounded-2xl bg-emerald-900 p-8 text-white sm:p-10">
-          <div className="flex flex-wrap items-center justify-between gap-6">
-            <div className="max-w-2xl">
-              <h2 className="text-2xl font-bold">
-                Want to Compare Material Choices?
-              </h2>
-
-              <p className="mt-4 leading-7 text-emerald-100">
-                Compare two material scenarios for the same small
-                Calgary house. Explore how changing material quantities
-                affects estimated embodied carbon emissions while
-                keeping the building&apos;s floor area constant.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleCompare}
-              className="rounded-xl bg-white px-7 py-4 font-bold text-emerald-900 transition hover:bg-emerald-100"
-            >
-              Compare Two Scenarios →
-            </button>
-          </div>
-        </section>
-
-        {/* FOOTER */}
-        <footer className="mt-14 border-t border-slate-200 pt-7 text-center text-sm text-slate-500">
-          <p>
-            Embodied Carbon Estimator — Calgary Residential House Project
-          </p>
-
-          <p className="mt-2">
-            ICE Database Educational V5.0 | Educational Prototype
-          </p>
-        </footer>
       </main>
     </div>
   );

@@ -34,6 +34,12 @@
       "factor": 0.213,
       "unit": "kg",
       "source": "ICE Summary!G123"
+    },
+    "concrete_limestone": {
+      "name": "Concrete 25/30 with 14% Limestone Cement",
+      "factor": 0.10242390589062501,
+      "unit": "kg",
+      "source": "ICE Summary!G311"
     }
   }
 }
